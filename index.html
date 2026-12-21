@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"
+<title>Sidetrack Music</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif;background:#2432a8;color:#f1f4ff;min-height:100vh}
+[hidden]{display:none!important}
+main{max-width:860px;margin:auto;padding:24px 20px 140px}
+h1{font-size:clamp(3rem,10vw,6rem);line-height:.9;margin:24px 0;font-weight:800}
+input,button{font:inherit;border-radius:6px;border:2px solid #f1f4ff;padding:10px 14px;background:transparent;color:inherit}
+input::placeholder{color:#c3caf5}
+button{cursor:pointer;font-weight:600}
+.go{background:#ffd23f;border-color:#ffd23f;color:#151a4a}
+:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
+#auth{display:flex;flex-wrap:wrap;gap:40px;align-items:center;justify-content:space-between}
+form{display:grid;gap:12px;flex:1 1 280px;max-width:360px}
+.disc{width:min(280px,70vw);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,#2432a8 3%,#ffd23f 4% 30%,transparent 31%),repeating-radial-gradient(circle,#0d102e 0 3px,#1c2152 4px 5px)}
+header,.row,.tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between}
+.row{border-bottom:1px solid #6773d6;padding:12px 0;flex-wrap:nowrap}
+.row span{flex:1;min-width:0;overflow-wrap:anywhere}
+.row small{display:block;color:#c3caf5}
+.row.on b{color:#ffd23f}
+.tools{margin:20px 0}
+.tools input{flex:1 1 180px;min-width:0}
+footer{position:fixed;bottom:0;left:0;right:0;background:#0d102e;padding:12px 20px;display:flex;gap:14px;align-items:center}
+footer .disc{width:56px;flex:none;animation:spin 3s linear infinite paused}
+footer.playing .disc{animation-play-state:running}
+audio{flex:1;min-width:0}
+#auth .disc{animation:spin 6s linear infinite}
+#auth.typing .disc{animation-duration:1.2s}
+.tabs{display:flex;gap:8px}.tabs button{flex:1}
+.tabs [aria-pressed=true]{background:#f1f4ff;color:#151a4a}
+.stats{display:flex;gap:32px;flex-wrap:wrap}.stats b{display:block;font-size:2.5rem;color:#ffd23f}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;white-space:nowrap}
+td,th{text-align:left;padding:8px 12px;border-bottom:1px solid #6773d6}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.disc{animation:none!important}}
+</style>
+<main>
+  <section id="auth">
+    <div>
+      <h1>Sidetrack</h1>
+      <form id="form">
+        <div class="tabs"><button type="button" id="tLogin" aria-pressed="true">Log in</button><button type="button" id="tNew" aria-pressed="false">Create account</button></div>
+        <input name="name" placeholder="Username" aria-label="Username" autocomplete="username" required>
+        <input name="password" id="pw" type="password" placeholder="Password" aria-label="Password" required>
+        <button type="button" id="eye">Show password</button>
+        <small id="hint" aria-live="polite">Welcome back.</small>
+        <button class="go" id="send">Log in</button>
+      </form>
+    </div>
+    <div class="disc"></div>
+  </section>
+  <section id="app" hidden>
+    <header><h2 id="hello"></h2><button id="out">Log out</button></header>
+    <div id="admin" hidden>
+      <div class="stats" id="stats"></div>
+      <h3>Users</h3><div class="scroll"><table id="users"></table></div>
+      <h3>Upload a song</h3>
+      <form id="up" class="tools" style="max-width:none;display:flex">
+        <input name="title" placeholder="Song title" aria-label="Song title" required>
+        <input name="artist" placeholder="Artist" aria-label="Artist" required>
+        <input name="song" type="file" accept=".mp3,.wav,.ogg,.m4a" aria-label="Audio file" required>
+        <button class="go">Upload song</button>
+      </form>
+      <h3>All songs</h3>
+    </div>
+    <div class="tools">
+      <input id="q" placeholder="Search songs" aria-label="Search songs">
+      <button id="fav" aria-pressed="false">Show liked</button>
+    </div>
+    <div id="list"></div>
+  </section>
+  <p id="msg" role="alert"></p>
+</main>
+<footer id="bar" hidden><div class="disc"></div><b id="now"></b><audio id="player" controls></audio></footer>
+<script>
+const $ = id => document.getElementById(id);
+let songs = [], current, onlyLiked = false, isAdmin = false, mode = 'login';
+
+async function api(url, opts = {}) {
+  const r = await fetch('/api/' + url, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Error(data.error || 'Request failed.');
+  return data;
+}
+const run = fn => async e => {
+  e?.preventDefault(); $('msg').textContent = '';
+  try { await fn(e); } catch (err) { $('msg').textContent = err.message; }
+};
+const json = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+async function show(user) {
+  $('auth').hidden = true; $('app').hidden = false;
+  isAdmin = user.admin; $('admin').hidden = !isAdmin;
+  $('hello').textContent = (isAdmin ? 'Admin dashboard: ' : 'Your music, ') + user.name;
+  await load();
+}
+async function load() { songs = await api('songs'); draw(); if (isAdmin) await stats(); }
+async function stats() {
+  const d = await api('admin/stats'), people = d.users.filter(u => !u.admin);
+  const sum = k => people.reduce((n, u) => n + u[k], 0);
+  $('stats').replaceChildren(...[['Users', people.length], ['Songs', d.songs], ['Logins', sum('logins')], ['Plays', sum('plays')]].map(([k, v]) => {
+    const e = el('div', k); e.prepend(el('b', v)); return e;
+  }));
+  const tr = (cells, tag) => { const r = el('tr', ''); r.append(...cells.map(c => el(tag, c))); return r; };
+  const when = t => t ? new Date(t).toLocaleString() : '-';
+  $('users').replaceChildren(tr(['Username', 'Logins', 'Songs played', 'Liked', 'Joined', 'Last login'], 'th'),
+    ...people.map(u => tr([u.name, u.logins, u.plays, u.liked, when(u.joined), when(u.lastLogin)], 'td')));
+}
+const shown = () => songs.filter(s => (!onlyLiked || s.liked) &&
+  (s.title + s.artist).toLowerCase().includes($('q').value.toLowerCase()));
+
+function el(tag, text) { const e = document.createElement(tag); e.textContent = text; return e; }
+function draw() {
+  $('list').replaceChildren(...shown().map(s => {
+    const row = el('div', ''), info = el('span', '');
+    row.className = 'row' + (s.id === current ? ' on' : '');
+    info.append(el('b', s.title), el('small', s.artist));
+    const playBtn = el('button', 'Play'), like = el('button', s.liked ? '♥' : '♡');
+    like.setAttribute('aria-label', (s.liked ? 'Unlike ' : 'Like ') + s.title);
+    playBtn.onclick = () => play(s);
+    like.onclick = run(async () => { await api(`songs/${s.id}/like`, { method: 'POST' }); await load(); });
+    row.append(playBtn, info, like);
+    if (isAdmin && !s.id.startsWith('demo')) {
+      const del = el('button', 'Delete');
+      del.onclick = run(async () => { if (confirm('Delete ' + s.title + '?')) { await api('songs/' + s.id, { method: 'DELETE' }); await load(); } });
+      row.append(del);
+    }
+    return row;
+  }));
+  if (!shown().length) $('list').append(el('p', 'No songs here. Try a different search.'));
+}
+function play(s) {
+  current = s.id; $('bar').hidden = false; $('now').textContent = s.title;
+  $('player').src = `/api/songs/${s.id}/audio`; $('player').play(); draw();
+  api(`songs/${s.id}/play`, { method: 'POST' }).then(() => isAdmin && stats()).catch(() => {});
+}
+$('player').onplay = () => $('bar').classList.add('playing');
+$('player').onpause = () => $('bar').classList.remove('playing');
+$('player').onended = () => {
+  const l = shown(), next = l[(l.findIndex(s => s.id === current) + 1) % l.length];
+  if (next) play(next);
+};
+function setMode(m) {
+  mode = m; const n = m === 'register';
+  $('tLogin').setAttribute('aria-pressed', !n); $('tNew').setAttribute('aria-pressed', n);
+  $('send').textContent = n ? 'Create account' : 'Log in';
+  $('hint').textContent = n ? 'Choose a username (3+) and password (8+).' : 'Welcome back.';
+  $('msg').textContent = '';
+}
+$('tLogin').onclick = () => setMode('login');
+$('tNew').onclick = () => setMode('register');
+$('eye').onclick = () => {
+  const hide = $('pw').type === 'text';
+  $('pw').type = hide ? 'password' : 'text'; $('eye').textContent = hide ? 'Show password' : 'Hide password';
+};
+let timer;
+$('form').oninput = () => {
+  $('auth').classList.add('typing'); clearTimeout(timer);
+  timer = setTimeout(() => $('auth').classList.remove('typing'), 600);
+  const left = 8 - $('pw').value.length;
+  if (mode === 'register') $('hint').textContent = left > 0 ? left + ' more characters for the password.' : 'Password length is good.';
+};
+$('form').onsubmit = run(async () => {
+  $('send').disabled = true; $('send').textContent = 'Please wait...';
+  try {
+    await show(await api(mode, json(Object.fromEntries(new FormData($('form'))))));
+    $('form').reset();
+  } finally {
+    $('send').disabled = false; $('send').textContent = mode === 'register' ? 'Create account' : 'Log in';
+  }
+});
+$('out').onclick = run(async () => { await api('logout', { method: 'POST' }); location.reload(); });
+$('q').oninput = draw;
+$('fav').onclick = () => {
+  onlyLiked = !onlyLiked;
+  $('fav').textContent = onlyLiked ? 'Show all' : 'Show liked';
+  $('fav').setAttribute('aria-pressed', onlyLiked); draw();
+};
+$('up').onsubmit = run(async () => {
+  await api('songs', { method: 'POST', body: new FormData($('up')) });
+  $('up').reset(); await load();
+});
+api('me').then(show).catch(() => {});
+</script>
+</html>
