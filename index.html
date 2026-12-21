@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sidetrack Music</title>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif;background:#2432a8;color:#f1f4ff;min-height:100vh}
+[hidden]{display:none!important}
+main{max-width:860px;margin:auto;padding:24px 20px 140px}
+h1{font-size:clamp(3rem,10vw,6rem);line-height:.9;margin:24px 0;font-weight:800}
+input,button{font:inherit;border-radius:6px;border:2px solid #f1f4ff;padding:10px 14px;background:transparent;color:inherit}
+input::placeholder{color:#c3caf5}
+button{cursor:pointer;font-weight:600}
+.go{background:#ffd23f;border-color:#ffd23f;color:#151a4a}
+:focus-visible{outline:3px solid #ffd23f;outline-offset:2px}
+#auth{display:flex;flex-wrap:wrap;gap:40px;align-items:center;justify-content:space-between}
+form{display:grid;gap:12px;flex:1 1 280px;max-width:360px}
+.disc{width:min(280px,70vw);aspect-ratio:1;border-radius:50%;background:radial-gradient(circle,#2432a8 3%,#ffd23f 4% 30%,transparent 31%),repeating-radial-gradient(circle,#0d102e 0 3px,#1c2152 4px 5px)}
+header,.row,.tools{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between}
+.row{border-bottom:1px solid #6773d6;padding:12px 0;flex-wrap:nowrap}
+.row span{flex:1;min-width:0;overflow-wrap:anywhere}
+.row small{display:block;color:#c3caf5}
+.row.on b{color:#ffd23f}
+.tools{margin:20px 0}
+.tools input{flex:1 1 180px;min-width:0}
+footer{position:fixed;bottom:0;left:0;right:0;background:#0d102e;padding:12px 20px;display:flex;gap:14px;align-items:center}
+footer .disc{width:56px;flex:none;animation:spin 3s linear infinite paused}
+footer.playing .disc{animation-play-state:running}
+audio{flex:1;min-width:0}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.disc{animation:none!important}}
+</style>
+<main>
+  <section id="auth">
+    <div>
+      <h1>Sidetrack</h1>
+      <form id="form">
+        <input name="name" placeholder="Username" aria-label="Username" autocomplete="username" required>
+        <input name="password" type="password" placeholder="Password (8+ characters)" aria-label="Password" required>
+        <button class="go" value="login">Log in</button>
+        <button value="register">Create account</button>
+      </form>
+    </div>
+    <div class="disc"></div>
+  </section>
+  <section id="app" hidden>
+    <header><h2 id="hello"></h2><button id="out">Log out</button></header>
+    <div class="tools">
+      <input id="q" placeholder="Search songs" aria-label="Search songs">
+      <button id="fav" aria-pressed="false">Show liked</button>
+    </div>
+    <div id="list"></div>
+    <form id="up" class="tools" style="max-width:none;display:flex">
+      <input name="title" placeholder="Song title" aria-label="Song title" required>
+      <input name="song" type="file" accept=".mp3,.wav,.ogg,.m4a" aria-label="Audio file" required>
+      <button class="go">Upload song</button>
+    </form>
+  </section>
+  <p id="msg" role="alert"></p>
+</main>
+<footer id="bar" hidden><div class="disc"></div><b id="now"></b><audio id="player" controls></audio></footer>
+<script>
+const $ = id => document.getElementById(id);
+let songs = [], current, onlyLiked = false;
+
+async function api(url, opts = {}) {
+  const r = await fetch('/api/' + url, opts);
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Error(data.error || 'Request failed.');
+  return data;
+}
+const run = fn => async e => {
+  e?.preventDefault(); $('msg').textContent = '';
+  try { await fn(e); } catch (err) { $('msg').textContent = err.message; }
+};
+const json = body => ({ method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+async function show(user) {
+  $('auth').hidden = true; $('app').hidden = false;
+  $('hello').textContent = 'Hello, ' + user.name;
+  await load();
+}
+async function load() { songs = await api('songs'); draw(); }
+const shown = () => songs.filter(s => (!onlyLiked || s.liked) &&
+  (s.title + s.artist).toLowerCase().includes($('q').value.toLowerCase()));
+
+function el(tag, text) { const e = document.createElement(tag); e.textContent = text; return e; }
+function draw() {
+  $('list').replaceChildren(...shown().map(s => {
+    const row = el('div', ''), info = el('span', '');
+    row.className = 'row' + (s.id === current ? ' on' : '');
+    info.append(el('b', s.title), el('small', s.artist));
+    const playBtn = el('button', 'Play'), like = el('button', s.liked ? '♥' : '♡');
+    like.setAttribute('aria-label', (s.liked ? 'Unlike ' : 'Like ') + s.title);
+    playBtn.onclick = () => play(s);
+    like.onclick = run(async () => { await api(`songs/${s.id}/like`, { method: 'POST' }); await load(); });
+    row.append(playBtn, info, like);
+    return row;
+  }));
+  if (!shown().length) $('list').append(el('p', 'No songs here. Change the search or upload one.'));
+}
+function play(s) {
+  current = s.id; $('bar').hidden = false; $('now').textContent = s.title;
+  $('player').src = `/api/songs/${s.id}/audio`; $('player').play(); draw();
+}
+$('player').onplay = () => $('bar').classList.add('playing');
+$('player').onpause = () => $('bar').classList.remove('playing');
+$('player').onended = () => {
+  const l = shown(), next = l[(l.findIndex(s => s.id === current) + 1) % l.length];
+  if (next) play(next);
+};
+$('form').onsubmit = run(async e => {
+  const data = Object.fromEntries(new FormData($('form')));
+  await show(await api(e.submitter?.value || 'login', json(data)));
+  $('form').reset();
+});
+$('out').onclick = run(async () => { await api('logout', { method: 'POST' }); location.reload(); });
+$('q').oninput = draw;
+$('fav').onclick = () => {
+  onlyLiked = !onlyLiked;
+  $('fav').textContent = onlyLiked ? 'Show all' : 'Show liked';
+  $('fav').setAttribute('aria-pressed', onlyLiked); draw();
+};
+$('up').onsubmit = run(async () => {
+  await api('songs', { method: 'POST', body: new FormData($('up')) });
+  $('up').reset(); await load();
+});
+api('me').then(show).catch(() => {});
+</script>
+</html>
