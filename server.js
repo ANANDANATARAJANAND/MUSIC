@@ -135,7 +135,7 @@ const ext = f => path.extname(f.originalname).toLowerCase();
 const upload = multer({
   storage: multer.diskStorage({ destination: UP,
     filename: (r, f, cb) => cb(null, crypto.randomUUID() + ext(f)) }),
-  limits: { fileSize: 15 * 1024 * 1024, files: 1 },
+  limits: { fileSize: 100 * 1024 * 1024, files: 1 },,
   fileFilter: (r, f, cb) => cb(null, types.includes(ext(f)))
 });
 app.post('/api/songs', auth, admin, upload.single('song'), (req, res) => {
